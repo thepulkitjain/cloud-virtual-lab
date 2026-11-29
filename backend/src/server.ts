@@ -2,49 +2,54 @@ import { createApp } from './app';
 import envConfig from './config/env.config';
 import { prisma } from './config/database';
 import { redisService } from './services/redis/redis.service';
+import { logger } from './utils/logger';
 
 const PORT = envConfig.port;
 const app = createApp();
 
 const server = app.listen(PORT, async () => {
-  console.log(`🚀 Virtual Lab & Secure Storage API running on http://localhost:${PORT}`);
-  console.log(`📡 Environment: ${envConfig.nodeEnv}`);
-  console.log(`🌐 Allowed Client URL: ${envConfig.clientUrl}`);
-  console.log(`📦 Active Storage Driver: ${envConfig.storageDriver}`);
+  logger.info('Virtual Lab & Secure Storage API started', {
+    port: PORT,
+    environment: envConfig.nodeEnv,
+    allowedClientUrl: envConfig.clientUrl,
+    storageDriver: envConfig.storageDriver,
+  });
 
   if (envConfig.redisEnabled) {
     try {
       await redisService.connect();
-      console.log(`⚡ Distributed Security: Redis rate limiting and token revocation active`);
+      logger.info('Distributed security active: Redis rate limiting and token revocation ready');
     } catch (err: any) {
-      console.warn(`⚠️  Distributed Security: Redis offline (${err?.message || err}). Fallback active.`);
+      logger.warn('Redis offline at startup; in-memory fallback active', {
+        reason: err?.message || 'Connection failed',
+      });
     }
   } else {
-    console.log(`ℹ️  Distributed Security: Redis disabled via configuration. In-memory fallback active.`);
+    logger.info('Redis disabled via configuration; in-memory fallback active');
   }
-
-  console.log(`📡 Health check accessible at: http://localhost:${PORT}/api/health`);
 });
 
 // Graceful shutdown handling
 const handleShutdown = async (signal: string) => {
-  console.log(`\n🛑 Received ${signal}. Initiating graceful shutdown...`);
+  logger.info('Initiating graceful shutdown', { signal });
   server.close(async () => {
     try {
       await redisService.disconnect();
-      console.log('✅ Redis connection closed cleanly.');
+      logger.info('Redis connection closed cleanly');
       await prisma.$disconnect();
-      console.log('✅ PostgreSQL database connection closed cleanly.');
+      logger.info('PostgreSQL database connection closed cleanly');
       process.exit(0);
-    } catch (err) {
-      console.error('❌ Error during shutdown disconnect:', err);
+    } catch (err: any) {
+      logger.error('Error during shutdown disconnect', {
+        error: err?.message || 'Unknown shutdown error',
+      });
       process.exit(1);
     }
   });
 
   // Force close after 10 seconds if hanging
   setTimeout(() => {
-    console.error('⚠️  Forced shutdown: Connections did not close in time.');
+    logger.error('Forced shutdown: connections did not close in time');
     process.exit(1);
   }, 10000);
 };

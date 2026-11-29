@@ -151,6 +151,46 @@ export class LinuxSimulator {
   }
 
   /**
+   * Resolves a virtual file path into its parent directory node and target filename.
+   * Rejects host-style paths, root overwrite attempts, and missing/non-directory parents.
+   */
+  private static resolveParentAndFileName(
+    state: LinuxSessionState,
+    rawTarget: string
+  ): { parentNode: VirtualNode; fileName: string } | { error: string } {
+    const cleaned = rawTarget.replace(/['"]/g, '').trim();
+    if (!cleaned) {
+      return { error: 'missing file operand' };
+    }
+    if (/^[A-Za-z]:/.test(cleaned) || cleaned.includes('\\')) {
+      return { error: 'No such file or directory' };
+    }
+
+    const normalizedFullPath = this.normalizeVirtualPath(state.currentPath, cleaned);
+    if (normalizedFullPath === '/') {
+      return { error: 'Is a directory' };
+    }
+
+    const lastSlash = normalizedFullPath.lastIndexOf('/');
+    const parentPath = lastSlash === 0 ? '/' : normalizedFullPath.slice(0, lastSlash);
+    const fileName = normalizedFullPath.slice(lastSlash + 1);
+
+    if (!fileName || fileName === '__proto__' || fileName === 'constructor' || fileName === 'prototype') {
+      return { error: 'Invalid filename' };
+    }
+
+    const parentNode = this.resolveNode(state, parentPath);
+    if (!parentNode) {
+      return { error: 'No such file or directory' };
+    }
+    if (!parentNode.isDirectory) {
+      return { error: 'Not a directory' };
+    }
+
+    return { parentNode, fileName };
+  }
+
+  /**
    * Autocompletes allowlisted commands and VFS file/directory paths
    */
   static getCompletions(commandLine: string, state: LinuxSessionState): TabCompletionResult {
@@ -411,16 +451,18 @@ export class LinuxSimulator {
         if (!args[1]) {
           return { output: 'touch: missing file operand', currentPath: state.currentPath };
         }
-        const fileName = args[1].replace(/['"]/g, '');
-        const currNode = this.resolveNode(state, state.currentPath);
-
-        if (!currNode || !currNode.isDirectory) {
-          return { output: 'touch: cannot access current directory', currentPath: state.currentPath };
+        const rawTarget = args[1].replace(/['"]/g, '');
+        const resolved = this.resolveParentAndFileName(state, rawTarget);
+        if ('error' in resolved) {
+          return {
+            output: `touch: cannot touch '${rawTarget}': ${resolved.error}`,
+            currentPath: state.currentPath,
+          };
         }
 
-        if (!currNode.children.has(fileName)) {
-          currNode.children.set(fileName, {
-            name: fileName,
+        if (!resolved.parentNode.children.has(resolved.fileName)) {
+          resolved.parentNode.children.set(resolved.fileName, {
+            name: resolved.fileName,
             isDirectory: false,
             content: '',
             children: new Map(),
@@ -433,16 +475,17 @@ export class LinuxSimulator {
         if (!args[1]) {
           return { output: 'cat: missing file operand', currentPath: state.currentPath };
         }
-        const fileName = args[1].replace(/['"]/g, '');
-        const currNode = this.resolveNode(state, state.currentPath);
-
-        if (!currNode || !currNode.children.has(fileName)) {
-          return { output: `cat: ${fileName}: No such file or directory`, currentPath: state.currentPath };
+        const rawTarget = args[1].replace(/['"]/g, '');
+        if (!rawTarget || /^[A-Za-z]:/.test(rawTarget) || rawTarget.includes('\\')) {
+          return { output: `cat: ${rawTarget}: No such file or directory`, currentPath: state.currentPath };
         }
 
-        const fileNode = currNode.children.get(fileName)!;
+        const fileNode = this.resolveNode(state, rawTarget);
+        if (!fileNode) {
+          return { output: `cat: ${rawTarget}: No such file or directory`, currentPath: state.currentPath };
+        }
         if (fileNode.isDirectory) {
-          return { output: `cat: ${fileName}: Is a directory`, currentPath: state.currentPath };
+          return { output: `cat: ${rawTarget}: Is a directory`, currentPath: state.currentPath };
         }
 
         return { output: fileNode.content, currentPath: state.currentPath };
@@ -451,20 +494,39 @@ export class LinuxSimulator {
       case 'echo': {
         // Check for redirection: echo "content" > file
         const redirectIndex = args.indexOf('>');
-        if (redirectIndex !== -1 && args[redirectIndex + 1]) {
+        if (redirectIndex !== -1) {
+          if (!args[redirectIndex + 1]) {
+            return {
+              output: "bash: syntax error near unexpected token `newline'",
+              currentPath: state.currentPath,
+            };
+          }
           const contentParts = args.slice(1, redirectIndex);
           const rawContent = contentParts.join(' ').replace(/^['"]|['"]$/g, '');
-          const targetFileName = args[redirectIndex + 1].replace(/['"]/g, '');
+          const rawTarget = args[redirectIndex + 1].replace(/['"]/g, '');
 
-          const currNode = this.resolveNode(state, state.currentPath);
-          if (currNode && currNode.isDirectory) {
-            currNode.children.set(targetFileName, {
-              name: targetFileName,
-              isDirectory: false,
-              content: rawContent,
-              children: new Map(),
-            });
+          const resolved = this.resolveParentAndFileName(state, rawTarget);
+          if ('error' in resolved) {
+            return {
+              output: `bash: ${rawTarget}: ${resolved.error}`,
+              currentPath: state.currentPath,
+            };
           }
+
+          const existing = resolved.parentNode.children.get(resolved.fileName);
+          if (existing && existing.isDirectory) {
+            return {
+              output: `bash: ${rawTarget}: Is a directory`,
+              currentPath: state.currentPath,
+            };
+          }
+
+          resolved.parentNode.children.set(resolved.fileName, {
+            name: resolved.fileName,
+            isDirectory: false,
+            content: rawContent,
+            children: new Map(),
+          });
           return { output: '', currentPath: state.currentPath };
         }
 

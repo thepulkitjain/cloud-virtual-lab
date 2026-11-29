@@ -1061,4 +1061,50 @@ describe('Module 2: Virtual Laboratory Management Tests', () => {
       expect(peerRes.status).toBe(403);
     });
   });
+
+  describe('13. Phase 9G.3: Linux VFS Path Resolution for touch, cat & echo >', () => {
+    it('resolves current, relative, nested, and absolute paths while rejecting missing dirs and host/root escapes', () => {
+      const state = LinuxSimulator.createInitialState();
+
+      // 1. Create file in current directory (/home/student)
+      expect(LinuxSimulator.execute('touch local.txt', state).output).toBe('');
+      expect(LinuxSimulator.execute('ls', state).output).toContain('local.txt');
+
+      // 2. Create nested directories and create file via nested relative path
+      LinuxSimulator.execute('mkdir sub', state);
+      LinuxSimulator.execute('cd sub', state);
+      LinuxSimulator.execute('mkdir deep', state);
+      LinuxSimulator.execute('cd ..', state);
+
+      expect(LinuxSimulator.execute('touch sub/deep/nested.txt', state).output).toBe('');
+      LinuxSimulator.execute('cd sub/deep', state);
+      expect(LinuxSimulator.execute('ls', state).output).toContain('nested.txt');
+      LinuxSimulator.execute('cd ../..', state);
+
+      // 3. Write files using echo > (relative nested, absolute, and ~)
+      expect(LinuxSimulator.execute('echo "nested content" > sub/deep/nested.txt', state).output).toBe('');
+      expect(LinuxSimulator.execute('echo "abs content" > /home/student/sub/abs.txt', state).output).toBe('');
+      expect(LinuxSimulator.execute('echo "tilde content" > ~/tilde.txt', state).output).toBe('');
+
+      // 4. Read files using relative paths (including ..) and absolute paths
+      expect(LinuxSimulator.execute('cat sub/deep/nested.txt', state).output).toBe('nested content');
+      expect(LinuxSimulator.execute('cat /home/student/sub/abs.txt', state).output).toBe('abs content');
+      expect(LinuxSimulator.execute('cat ~/tilde.txt', state).output).toBe('tilde content');
+
+      LinuxSimulator.execute('cd sub', state);
+      expect(LinuxSimulator.execute('cat ../welcome.txt', state).output).toContain('Welcome to Cloud Virtual Lab!');
+      LinuxSimulator.execute('cd ..', state);
+
+      // 5. Handle nonexistent directories cleanly
+      expect(LinuxSimulator.execute('touch missing_dir/file.txt', state).output).toContain('No such file or directory');
+      expect(LinuxSimulator.execute('echo "x" > missing_dir/file.txt', state).output).toContain('No such file or directory');
+      expect(LinuxSimulator.execute('cat missing_dir/file.txt', state).output).toContain('No such file or directory');
+
+      // 6. Reject paths outside virtual root / host OS paths / root overwrite
+      expect(LinuxSimulator.execute('cat ../../../../etc/passwd', state).output).toContain('No such file or directory');
+      expect(LinuxSimulator.execute('touch ../../../outside/file.txt', state).output).toContain('No such file or directory');
+      expect(LinuxSimulator.execute('cat C:\\Windows\\win.ini', state).output).toContain('No such file or directory');
+      expect(LinuxSimulator.execute('touch /', state).output).toContain('Is a directory');
+    });
+  });
 });

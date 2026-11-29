@@ -1,16 +1,27 @@
 import { Request, Response, NextFunction } from 'express';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../types';
+import { logger } from '../utils/logger';
 
 export const errorHandler = (
   err: any,
-  _req: Request,
+  req: Request,
   res: Response,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _next: NextFunction
 ): void => {
+  const baseMeta = {
+    requestId: req.requestId,
+    method: req.method,
+    path: req.originalUrl.split('?')[0],
+  };
+
   // 1. Custom Application Error
   if (err instanceof AppError) {
+    res.locals.errorLogged = true;
+    if (!(process.env.NODE_ENV === 'test' && process.env.ENABLE_TEST_ACCESS_LOGS !== 'true')) {
+      logger.warn(err.message, { ...baseMeta, statusCode: err.statusCode });
+    }
     res.status(err.statusCode).json({
       success: false,
       message: err.message,
@@ -75,9 +86,17 @@ export const errorHandler = (
   }
 
   // 5. Fallback Internal Server Error (Never leak stack trace to user in production)
-  console.error('Unhandled Server Error:', err);
-
+  res.locals.errorLogged = true;
   const isProduction = process.env.NODE_ENV === 'production';
+
+  logger.error('Unhandled server error', {
+    ...baseMeta,
+    statusCode: 500,
+    errorName: err?.name || 'Error',
+    errorMessage: err?.message || 'Internal Server Error',
+    ...(!isProduction && err?.stack ? { stack: err.stack } : {}),
+  });
+
   res.status(500).json({
     success: false,
     message: isProduction

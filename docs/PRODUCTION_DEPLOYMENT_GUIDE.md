@@ -231,3 +231,74 @@ Use this curated walkthrough during presentations, evaluations, and demonstratio
 | **401 Unauthorized after login on HTTPS domain** | Cookie `SameSite` or `Secure` mismatch on cross-domain setup. | Set `COOKIE_SAME_SITE=none` and `COOKIE_SECURE=true` in backend environment if frontend and backend use different domains. |
 | **File Upload Returns 413 Payload Too Large** | File exceeds configured limit. | Adjust `MAX_FILE_SIZE_MB` in `.env` and `client_max_body_size` in `frontend/nginx.conf`. |
 | **Files Lost After Container Restart** | Persistent volume not mapped to `/app/storage/uploads`. | Ensure `encrypted_storage` Docker volume is mounted in `docker-compose.prod.yml`. |
+
+---
+
+## 8. Production Verification, Smoke Testing & Rollback
+
+### 8.1 Environment Prerequisites Checklist
+- **Runtime:** Node.js 20.x LTS, Docker Engine 24.0+, Docker Compose 2.20+.
+- **Data Stores:** PostgreSQL 16+ and Redis 7+ (required when `REDIS_REQUIRED=true`).
+- **Environment Variables:** Copy `.env.example` to `.env` and configure `DATABASE_URL`, `JWT_SECRET` (min 32 chars), `STORAGE_ENCRYPTION_SECRET` (64 hex chars), `CLIENT_URL`, `COOKIE_SECURE`, `COOKIE_SAME_SITE`, and `SIMULATOR_STATE_TTL_SECONDS`.
+
+### 8.2 Database, Redis & Health Checks
+```bash
+# 1. Verify Prisma migrations are up to date (never use migrate dev in production)
+docker compose -f docker-compose.prod.yml exec backend npx prisma migrate status
+
+# 2. Verify Redis connectivity (without REDIS_PASSWORD)
+docker compose -f docker-compose.prod.yml exec redis redis-cli ping
+
+#    Or with REDIS_PASSWORD configured in .env:
+docker compose -f docker-compose.prod.yml exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" ping'
+
+# 3. Verify Backend & Frontend health endpoints via Nginx port 80
+curl -fsS http://localhost/api/health
+curl -fsS http://localhost/healthz
+
+#    Optional: Inspect backend directly inside the container network
+docker compose -f docker-compose.prod.yml exec backend wget -qO- http://localhost:5000/api/health
+```
+
+### 8.3 HTTPS & Secure Cookie Verification
+- Terminate TLS at your edge proxy (Nginx/Caddy/Cloudflare) and set `CLIENT_URL=https://yourdomain.com`.
+- Set `COOKIE_SECURE=true` and `COOKIE_SAME_SITE=lax` (same-origin reverse proxy) or `COOKIE_SAME_SITE=none` (cross-origin frontend/backend domains).
+- Confirm `Set-Cookie: token=...; HttpOnly; Secure; SameSite=...` on login responses in browser DevTools without exposing tokens in `localStorage`.
+
+### 8.4 Backup & Restore Verification
+- Confirm `./scripts/backup-db.sh` (or `./scripts/backup-db.ps1`) produces a non-empty `.sql.gz` / `.sql` dump before any upgrade.
+- Verify backup archive integrity before relying on it (e.g., `gzip -t ./backups/database/cvl_backup_<TIMESTAMP>.sql.gz`).
+- Only run `./scripts/restore-db.sh` / `./scripts/restore-db.ps1` during scheduled maintenance windows.
+
+### 8.5 Running the Non-Destructive Smoke Test (Windows PowerShell)
+```powershell
+# Docker Compose production stack (port 80 proxies /api/* to backend:5000)
+powershell -ExecutionPolicy Bypass -File ./scripts/smoke-test.ps1 `
+  -BackendUrl "http://localhost" `
+  -FrontendUrl "http://localhost"
+
+# Direct local dev backend (port 5000) and custom timeout
+powershell -ExecutionPolicy Bypass -File ./scripts/smoke-test.ps1 `
+  -BackendUrl "http://localhost:5000" `
+  -FrontendUrl "http://localhost:5173" `
+  -TimeoutSeconds 15
+
+# Production HTTPS domain
+powershell -ExecutionPolicy Bypass -File ./scripts/smoke-test.ps1 `
+  -BackendUrl "https://yourdomain.com" `
+  -FrontendUrl "https://yourdomain.com" `
+  -TimeoutSeconds 15
+```
+This script verifies `/api/health`, `/healthz`, `/api/v1/labs`, `/api/v1/auth/me` (`401` guard), and `404` handling without creating users or modifying database records.
+
+### 8.6 Rollback Procedure
+1. **Stop & Revert Application Containers:**
+   ```bash
+   git checkout <previous-known-good-commit>
+   docker compose -f docker-compose.prod.yml up -d --build
+   ```
+2. **Restore Database (only if a schema migration must be reverted):**
+   ```bash
+   ./scripts/restore-db.sh ./backups/database/cvl_backup_<TIMESTAMP>.sql.gz
+   ```
+3. **Re-Verify:** Run `smoke-test.ps1` and check `docker compose -f docker-compose.prod.yml ps` until all 4 services report `Up (healthy)`.

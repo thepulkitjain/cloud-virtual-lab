@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import apiRouter from './routes';
 import { errorHandler } from './middleware/errorHandler';
+import { requestLogger } from './middleware/requestLogger';
 import { authenticate } from './middleware/auth.middleware';
 import { requireRoles } from './middleware/role.middleware';
 import { Role } from '@prisma/client';
@@ -16,8 +17,9 @@ export const createApp = (): Application => {
   // Enable trust proxy for secure cookies and accurate client IP when behind reverse proxies (Nginx, Cloudflare, etc.)
   app.set('trust proxy', 1);
 
-  // 1. Security Headers
+  // 1. Security Headers & Request Correlation Logging
   app.use(helmet());
+  app.use(requestLogger);
 
   // 2. Cross-Origin Resource Sharing (CORS) with Credentials
   const rawClientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
