@@ -167,3 +167,14 @@ export const passwordChangeLimiter = createDistributedRateLimiter({
   prefix: 'password-change',
   message: 'Too many password change attempts from this IP. Please try again after 15 minutes.',
 });
+
+/**
+ * Distributed rate limiter for virtual lab execution, tab-completion, and submission endpoints
+ * 120 requests per 1-minute window in production, 1000 in test mode.
+ */
+export const labLimiter = createDistributedRateLimiter({
+  windowMs: 60 * 1000, // 1 minute
+  max: getTestAwareMax(120),
+  prefix: 'lab',
+  message: 'Too many lab execution requests from this IP. Please slow down and try again shortly.',
+});

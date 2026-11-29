@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { LabController } from '../controllers/lab.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
+import { labLimiter } from '../middleware/rateLimiter';
 import {
   executeCommandSchema,
   submitExerciseSchema,
@@ -23,18 +24,21 @@ router.post('/:labId/sessions', authenticate, LabController.startSession);
 router.post(
   '/sessions/:sessionId/execute',
   authenticate,
+  labLimiter,
   validate(executeCommandSchema),
   LabController.executeCommand
 );
 router.post(
   '/sessions/:sessionId/complete',
   authenticate,
+  labLimiter,
   validate(tabCompleteSchema),
   LabController.tabComplete
 );
 router.post(
   '/sessions/:sessionId/submit',
   authenticate,
+  labLimiter,
   validate(submitExerciseSchema),
   LabController.submitExercise
 );

@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Loader2,
   X,
+  AlertTriangle,
 } from 'lucide-react';
 import { SupportedLanguage } from '../../types/lab.types';
 import { StoredFile } from '../../types/storage.types';
@@ -25,6 +26,59 @@ interface CodeEditorProps {
   onRunCode: (command: string, options?: { code?: string; language?: SupportedLanguage }) => void;
   disabled?: boolean;
   initialLanguage?: SupportedLanguage;
+}
+
+const MAX_FILENAME_LENGTH = 64;
+const INVALID_FILENAME_CHARS = /[<>:"|?*\x00-\x1f]/;
+
+export function validateAndNormalizeCodeFilename(
+  rawName: string,
+  language: SupportedLanguage
+): { valid: true; filename: string } | { valid: false; error: string } {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Filename cannot be empty.' };
+  }
+  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
+    return { valid: false, error: 'Filename cannot contain path separators or "..".' };
+  }
+  if (INVALID_FILENAME_CHARS.test(trimmed)) {
+    return { valid: false, error: 'Filename contains invalid characters.' };
+  }
+  if (trimmed.length > MAX_FILENAME_LENGTH) {
+    return {
+      valid: false,
+      error: `Filename must be ${MAX_FILENAME_LENGTH} characters or fewer.`,
+    };
+  }
+
+  const expectedExt = language === 'python' ? '.py' : '.js';
+  const dotIdx = trimmed.lastIndexOf('.');
+  if (dotIdx === -1) {
+    const withExt = `${trimmed}${expectedExt}`;
+    if (withExt.length > MAX_FILENAME_LENGTH) {
+      return {
+        valid: false,
+        error: `Filename must be ${MAX_FILENAME_LENGTH} characters or fewer.`,
+      };
+    }
+    return { valid: true, filename: withExt };
+  }
+
+  const ext = trimmed.slice(dotIdx).toLowerCase();
+  const base = trimmed.slice(0, dotIdx);
+  if (!base) {
+    return { valid: false, error: 'Filename must include a name before the extension.' };
+  }
+
+  if (language === 'python' && ext !== '.py') {
+    return { valid: false, error: 'Python files must use the .py extension.' };
+  }
+  if (language === 'javascript' && ext !== '.js' && ext !== '.mjs' && ext !== '.cjs') {
+    return { valid: false, error: 'JavaScript files must use the .js, .mjs, or .cjs extension.' };
+  }
+
+  return { valid: true, filename: trimmed };
 }
 
 const STARTER_TEMPLATES: Record<SupportedLanguage, string> = {
@@ -84,12 +138,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     python: STARTER_TEMPLATES.python,
     javascript: STARTER_TEMPLATES.javascript,
   });
+  const [filenames, setFilenames] = useState<Record<SupportedLanguage, string>>({
+    python: FILE_METADATA.python.filename,
+    javascript: FILE_METADATA.javascript.filename,
+  });
   const [copied, setCopied] = useState(false);
 
   // Vault integration states
   const [isSavingVault, setIsSavingVault] = useState(false);
   const [vaultSaved, setVaultSaved] = useState(false);
+  const [vaultSuccessMsg, setVaultSuccessMsg] = useState<string | null>(null);
   const [vaultError, setVaultError] = useState<string | null>(null);
+  const [duplicateConfirmName, setDuplicateConfirmName] = useState<string | null>(null);
   const [showVaultPicker, setShowVaultPicker] = useState(false);
   const [isLoadingVaultFiles, setIsLoadingVaultFiles] = useState(false);
   const [vaultFiles, setVaultFiles] = useState<StoredFile[]>([]);
@@ -97,8 +157,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const filenameInputRef = useRef<HTMLInputElement>(null);
 
   const code = buffers[language];
+  const activeFilename = filenames[language];
   const meta = FILE_METADATA[language];
 
   const lines = useMemo(() => code.split('\n'), [code]);
@@ -119,6 +181,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextValue = e.target.value;
     setBuffers((prev) => ({ ...prev, [language]: nextValue }));
+  };
+
+  const handleFilenameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextName = e.target.value;
+    setFilenames((prev) => ({ ...prev, [language]: nextName }));
+    setVaultError(null);
+    setVaultSuccessMsg(null);
+    setDuplicateConfirmName(null);
+  };
+
+  const handleLanguageSwitch = (nextLang: SupportedLanguage) => {
+    setLanguage(nextLang);
+    setVaultError(null);
+    setVaultSuccessMsg(null);
+    setDuplicateConfirmName(null);
   };
 
   const handleRun = () => {
@@ -169,23 +246,63 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       [language]: STARTER_TEMPLATES[language],
     }));
     setVaultError(null);
+    setVaultSuccessMsg(null);
+    setDuplicateConfirmName(null);
     textareaRef.current?.focus();
   };
 
-  const handleSaveToVault = async () => {
-    if (!code.trim() || isSavingVault) return;
+  const performVaultUpload = async (targetFilename: string) => {
     setIsSavingVault(true);
     setVaultError(null);
+    setVaultSuccessMsg(null);
+    setDuplicateConfirmName(null);
     try {
-      const file = new File([code], meta.filename, { type: 'text/plain' });
+      const file = new File([code], targetFilename, { type: 'text/plain' });
       await StorageService.uploadFile(file);
       setVaultSaved(true);
+      setVaultSuccessMsg(`Saved "${targetFilename}" to Encrypted Vault.`);
       setTimeout(() => setVaultSaved(false), 2500);
     } catch (err: any) {
       setVaultError(err?.message || 'Failed to save file to Encrypted Vault.');
     } finally {
       setIsSavingVault(false);
     }
+  };
+
+  const handleSaveToVault = async (forceDuplicate = false) => {
+    if (!code.trim() || isSavingVault) return;
+    setVaultError(null);
+    setVaultSuccessMsg(null);
+
+    const validation = validateAndNormalizeCodeFilename(activeFilename, language);
+    if (!validation.valid) {
+      setVaultError(validation.error);
+      return;
+    }
+
+    const targetFilename = validation.filename;
+    if (targetFilename !== activeFilename) {
+      setFilenames((prev) => ({ ...prev, [language]: targetFilename }));
+    }
+
+    if (!forceDuplicate) {
+      try {
+        const listed = await StorageService.listFiles({ category: 'CODE' });
+        if (Array.isArray(listed)) {
+          const duplicateExists = listed.some(
+            (f) => f.originalName.toLowerCase() === targetFilename.toLowerCase()
+          );
+          if (duplicateExists) {
+            setDuplicateConfirmName(targetFilename);
+            return;
+          }
+        }
+      } catch {
+        // If listing check fails, fall through to upload so server handles auth/validation
+      }
+    }
+
+    await performVaultUpload(targetFilename);
   };
 
   const handleOpenVaultPicker = async () => {
@@ -212,12 +329,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const handleLoadVaultFile = async (file: StoredFile) => {
     setIsLoadingVaultFiles(true);
     setVaultError(null);
+    setVaultSuccessMsg(null);
+    setDuplicateConfirmName(null);
     try {
       const { data } = await StorageService.downloadFile(file.id);
       const text = await data.text();
       const targetLang = detectLanguageFromFilename(file.originalName) || language;
       setLanguage(targetLang);
       setBuffers((prev) => ({ ...prev, [targetLang]: text }));
+      setFilenames((prev) => ({ ...prev, [targetLang]: file.originalName }));
       setShowVaultPicker(false);
     } catch (err: any) {
       setVaultError(err?.message || 'Failed to decrypt and load file from Vault.');
@@ -234,13 +354,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
             <Code2 className="w-4 h-4 text-amber-400" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className="text-xs font-bold text-white">Sandbox Code Editor</h4>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700">
-                {meta.filename}
-              </span>
-            </div>
+          <div className="flex items-center gap-2">
+            <h4 className="text-xs font-bold text-white">Sandbox Code Editor</h4>
+            <input
+              ref={filenameInputRef}
+              type="text"
+              value={activeFilename}
+              onChange={handleFilenameChange}
+              aria-label="Editor filename"
+              placeholder={meta.filename}
+              maxLength={MAX_FILENAME_LENGTH}
+              className="w-32 sm:w-40 text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 border border-slate-700 focus:border-cyan-500 focus:outline-none"
+            />
           </div>
         </div>
 
@@ -249,7 +374,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <div className="flex items-center bg-slate-900 p-0.5 rounded-xl border border-slate-800">
             <button
               type="button"
-              onClick={() => setLanguage('python')}
+              onClick={() => handleLanguageSwitch('python')}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                 language === 'python'
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
@@ -260,7 +385,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setLanguage('javascript')}
+              onClick={() => handleLanguageSwitch('javascript')}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                 language === 'javascript'
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
@@ -286,8 +411,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <button
             type="button"
             disabled={isSavingVault || !code.trim()}
-            onClick={handleSaveToVault}
-            title="Encrypt and save script to Cloud Storage Vault"
+            onClick={() => handleSaveToVault(false)}
+            aria-label="Save to Vault"
+            title={`Encrypt and save ${activeFilename || meta.filename} to Cloud Storage Vault`}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-emerald-300 text-[11px] font-medium transition cursor-pointer disabled:opacity-50"
           >
             {isSavingVault ? (
@@ -346,6 +472,44 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       </div>
 
+      {/* Duplicate Filename Warning Banner */}
+      {duplicateConfirmName && (
+        <div className="px-4 py-2.5 bg-amber-950/40 border-b border-amber-800/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>
+              A file named <strong className="font-mono">{duplicateConfirmName}</strong> already exists in your Vault.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSaveToVault(true)}
+              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold transition cursor-pointer"
+            >
+              Save Anyway
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDuplicateConfirmName(null);
+                filenameInputRef.current?.focus();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition cursor-pointer"
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              onClick={() => setDuplicateConfirmName(null)}
+              className="px-2 py-1 text-slate-400 hover:text-white cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Vault File Picker Panel */}
       {showVaultPicker && (
         <div className="px-4 py-3 bg-slate-950/90 border-b border-slate-800 space-y-2 text-xs">
@@ -390,7 +554,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       )}
 
-      {/* Vault Error Banner */}
+      {/* Vault Success / Error Banners */}
+      {vaultSuccessMsg && (
+        <div className="px-4 py-2 bg-emerald-950/40 border-b border-emerald-800/40 text-emerald-300 text-[11px] flex items-center gap-2">
+          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span>{vaultSuccessMsg}</span>
+        </div>
+      )}
       {vaultError && (
         <div className="px-4 py-2 bg-rose-950/40 border-b border-rose-800/40 text-rose-300 text-[11px]">
           {vaultError}
@@ -450,6 +620,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <FileCode className="w-3.5 h-3.5 text-amber-400" />
             {meta.label}
           </span>
+          <span>•</span>
+          <span>{activeFilename || meta.filename}</span>
           <span>•</span>
           <span>
             {lines.length} {lines.length === 1 ? 'line' : 'lines'}

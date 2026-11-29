@@ -400,4 +400,66 @@ describe('Phase 9C: Redis Integration & Distributed Security Tests', () => {
       }
     });
   });
+
+  // ============================================================================
+  // MODULE 7: Phase 9G.1 Lab Execution, Completion & Submission Rate-Limit Enforcement
+  // ============================================================================
+  describe('7. Phase 9G.1: Lab Execution, Completion & Submission Rate-Limit Enforcement', () => {
+    it('preserves 401 auth on unauthenticated requests and enforces 429 across execute, complete, and submit', async () => {
+      const app = createApp();
+      const prevOverride = process.env.TEST_RATE_LIMIT_MAX;
+      process.env.TEST_RATE_LIMIT_MAX = '3';
+
+      try {
+        // 1. Unauthenticated requests must still receive 401 Unauthorized
+        const unauthExec = await request(app)
+          .post('/api/v1/labs/sessions/00000000-0000-0000-0000-000000000000/execute')
+          .send({ command: 'pwd' });
+        expect(unauthExec.status).toBe(401);
+
+        const user = await prisma.user.findFirst({ where: { status: UserStatus.ACTIVE } });
+        expect(user).toBeDefined();
+        const token = signToken({ userId: user!.id, email: user!.email, role: user!.role });
+        const cookie = `${AUTH_COOKIE_NAME}=${token}`;
+
+        // 2. First 3 authenticated requests across /execute, /complete, /submit are allowed through labLimiter
+        const r1 = await request(app)
+          .post('/api/v1/labs/sessions/00000000-0000-0000-0000-000000000000/execute')
+          .set('Cookie', cookie)
+          .send({ command: 'pwd' });
+        const r2 = await request(app)
+          .post('/api/v1/labs/sessions/00000000-0000-0000-0000-000000000000/complete')
+          .set('Cookie', cookie)
+          .send({ line: 'wh' });
+        const r3 = await request(app)
+          .post('/api/v1/labs/sessions/00000000-0000-0000-0000-000000000000/submit')
+          .set('Cookie', cookie)
+          .send({
+            exerciseId: '00000000-0000-0000-0000-000000000000',
+            commandInput: 'pwd',
+          });
+
+        // Requests pass validation & labLimiter (reach service -> 404 session not found)
+        expect(r1.status).toBe(404);
+        expect(r2.status).toBe(404);
+        expect(r3.status).toBe(404);
+
+        // 3. 4th request exceeds labLimiter limit -> 429 Too Many Requests
+        const r4 = await request(app)
+          .post('/api/v1/labs/sessions/00000000-0000-0000-0000-000000000000/execute')
+          .set('Cookie', cookie)
+          .send({ command: 'pwd' });
+
+        expect(r4.status).toBe(429);
+        expect(r4.body.success).toBe(false);
+        expect(r4.body.message).toContain('Too many lab execution requests');
+      } finally {
+        if (prevOverride === undefined) {
+          delete process.env.TEST_RATE_LIMIT_MAX;
+        } else {
+          process.env.TEST_RATE_LIMIT_MAX = prevOverride;
+        }
+      }
+    });
+  });
 });
