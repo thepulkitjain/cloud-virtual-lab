@@ -4,7 +4,7 @@
   "description": "Backend API for Cloud Virtual Lab and Secure Storage Management System",
   "main": "dist/server.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && tsc -p tsconfig.seed.json",
     "start": "node dist/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "prisma:generate": "prisma generate",
@@ -12,12 +12,13 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:status": "prisma migrate status",
     "prisma:seed": "ts-node prisma/seed.ts",
+    "prisma:seed:prod": "node dist/prisma/seed.js",
     "prisma:verify": "ts-node prisma/verify_seed.ts",
     "prisma:studio": "prisma studio",
     "test": "vitest run"
   },
   "prisma": {
-    "seed": "ts-node prisma/seed.ts"
+    "seed": "node dist/prisma/seed.js"
   },
   "keywords": [
     "virtual-lab",

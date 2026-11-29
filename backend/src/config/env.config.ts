@@ -34,6 +34,16 @@ export interface AppConfig {
   simulatorStateTtlSeconds: number;
 }
 
+export const PLACEHOLDER_JWT_SECRET =
+  'super_secret_jwt_signing_key_change_in_production_min32chars';
+export const PLACEHOLDER_STORAGE_ENCRYPTION_SECRET =
+  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+export const PLACEHOLDER_POSTGRES_PASSWORDS = ['postgres', 'postgrespassword'] as const;
+export const PLACEHOLDER_ADMIN_PASSWORDS = [
+  'AdminSecurePassword123!',
+  'Admin@Lab2026!',
+] as const;
+
 /**
  * Validates critical environment variables at startup.
  * Prevents server from starting with insecure or missing credentials in production.
@@ -47,16 +57,67 @@ export const validateEnvironment = (): AppConfig => {
     errors.push('DATABASE_URL is required but not set.');
   }
 
+  if (isProduction) {
+    const postgresPassword = process.env.POSTGRES_PASSWORD;
+    if (
+      postgresPassword !== undefined &&
+      (!postgresPassword ||
+        (PLACEHOLDER_POSTGRES_PASSWORDS as readonly string[]).includes(postgresPassword))
+    ) {
+      errors.push(
+        'POSTGRES_PASSWORD must not be empty or use a default placeholder value in production mode.'
+      );
+    }
+
+    if (databaseUrl) {
+      try {
+        const parsedDbUrl = new URL(databaseUrl);
+        const dbPassword = decodeURIComponent(parsedDbUrl.password || '');
+        if (
+          !dbPassword ||
+          (PLACEHOLDER_POSTGRES_PASSWORDS as readonly string[]).includes(dbPassword)
+        ) {
+          errors.push(
+            'DATABASE_URL must use a non-placeholder database password in production mode.'
+          );
+        }
+      } catch {
+        errors.push('DATABASE_URL must be a valid connection URL in production mode.');
+      }
+    }
+
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword) {
+      errors.push('ADMIN_PASSWORD is required in production mode.');
+    } else if ((PLACEHOLDER_ADMIN_PASSWORDS as readonly string[]).includes(adminPassword)) {
+      errors.push('ADMIN_PASSWORD must not use a default placeholder value in production mode.');
+    }
+  }
+
   const jwtSecret = process.env.JWT_SECRET;
-  if (!jwtSecret && isProduction) {
-    errors.push('JWT_SECRET is required in production mode.');
-  } else if (jwtSecret && jwtSecret.length < 32 && isProduction) {
-    errors.push('JWT_SECRET must be at least 32 characters long in production mode.');
+  if (isProduction) {
+    if (!jwtSecret) {
+      errors.push('JWT_SECRET is required in production mode.');
+    } else if (jwtSecret.length < 32) {
+      errors.push('JWT_SECRET must be at least 32 characters long in production mode.');
+    } else if (jwtSecret === PLACEHOLDER_JWT_SECRET) {
+      errors.push('JWT_SECRET must not use the default placeholder value in production mode.');
+    }
   }
 
   const encryptionSecret = process.env.STORAGE_ENCRYPTION_SECRET;
-  if (!encryptionSecret && isProduction) {
-    errors.push('STORAGE_ENCRYPTION_SECRET is required in production mode.');
+  if (isProduction) {
+    if (!encryptionSecret) {
+      errors.push('STORAGE_ENCRYPTION_SECRET is required in production mode.');
+    } else if (!/^[0-9a-fA-F]{64}$/.test(encryptionSecret)) {
+      errors.push(
+        'STORAGE_ENCRYPTION_SECRET must be a 64-character hexadecimal string in production mode.'
+      );
+    } else if (encryptionSecret.toLowerCase() === PLACEHOLDER_STORAGE_ENCRYPTION_SECRET) {
+      errors.push(
+        'STORAGE_ENCRYPTION_SECRET must not use the default placeholder value in production mode.'
+      );
+    }
   }
 
   const storageDriver = (process.env.STORAGE_DRIVER || 'local').toLowerCase().trim();

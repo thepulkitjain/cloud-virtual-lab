@@ -67,7 +67,8 @@ For demonstration and production evaluation, **Option A (Docker VPS via `docker-
 | `NODE_ENV` | Yes | `production` | Enables production optimizations, error masking, and strict cookies. |
 | `PORT` | Yes | `5000` | Port Express API listens on inside container. |
 | `CLIENT_URL` | Yes | `https://yourdomain.com` | Allowed CORS origin(s) (supports comma-separated URLs). |
-| `DATABASE_URL` | Yes | `postgresql://user:pass@host:5432/db?schema=public` | Prisma database connection string. |
+| `DATABASE_URL` | Yes | `postgresql://user:pass@host:5432/db?schema=public` | Prisma database connection string (must not use placeholder DB passwords in production). |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | **Yes (Prod)** | `postgres` / *(Strong password)* / `cloud_virtual_lab` | Mandatory `POSTGRES_PASSWORD` in `docker-compose.prod.yml` (no insecure fallback). |
 | `JWT_SECRET` | Yes | *(Must be ≥ 32 characters)* | Cryptographic signing key for authentication tokens. |
 | `JWT_EXPIRES_IN` | No | `1d` | Expiration lifespan of user login sessions. |
 | `COOKIE_SAME_SITE` | No | `lax` (`none` for cross-site) | SameSite attribute for the `token` HTTP-only cookie. |
@@ -78,11 +79,12 @@ For demonstration and production evaluation, **Option A (Docker VPS via `docker-
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | If `s3` | `us-east-1` | Required bucket, region, and optional R2/MinIO endpoint when `STORAGE_DRIVER=s3`. |
 | `REDIS_ENABLED` | No | `true` | Enables Redis-backed distributed rate limiting and JWT session revocation. |
 | `REDIS_HOST` / `REDIS_PORT` | If Redis | `redis` / `6379` | Redis host and port inside Docker or managed Redis cluster. |
-| `REDIS_REQUIRED` | No | `true` (prod) / `false` (dev) | Fails startup if Redis is unreachable when `true`; falls back to in-memory when `false`. |
+| `REDIS_PASSWORD` | **Yes (Prod)** | *(Strong random password)* | Mandatory in `docker-compose.prod.yml`; authenticates Redis connections and health checks. |
+| `REDIS_REQUIRED` | No | `true` (prod) / `false` (dev) | Exits non-zero on startup if Redis is unreachable when `true`; falls back to in-memory when `false`. |
 | `MAX_FILE_SIZE_MB` | No | `25` | Maximum individual file upload threshold (MB). |
 | `DEFAULT_USER_QUOTA_MB` | No | `100` | Default per-student storage allocation (MB). |
 | `ADMIN_EMAIL` | No | `admin@virtuallab.edu` | Default admin email populated by seeder. |
-| `ADMIN_PASSWORD` | No | *(Strong password)* | Default admin password populated by seeder. |
+| `ADMIN_PASSWORD` | **Yes (Prod)** | *(Strong password)* | Mandatory in production; must not use sample placeholder passwords. |
 
 ---
 
@@ -101,14 +103,22 @@ cd <repo-name>
 # Copy production environment template
 cp .env.example .env
 
-# Generate high-entropy secrets for JWT and AES-256 Storage
+# Generate high-entropy secrets for JWT, AES-256 Storage, PostgreSQL, Redis, and Admin
 JWT_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 STORAGE_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+POSTGRES_PASS=$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
+REDIS_PASS=$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
+ADMIN_PASS=$(node -e "console.log(require('crypto').randomBytes(18).toString('base64url'))")
 
-# Update secrets in .env
+# Update secrets in .env (production rejects all sample placeholders)
 sed -i "s/super_secret_jwt_signing_key_change_in_production_min32chars/$JWT_KEY/" .env
 sed -i "s/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$STORAGE_KEY/" .env
+sed -i "s/POSTGRES_PASSWORD=postgrespassword/POSTGRES_PASSWORD=$POSTGRES_PASS/" .env
+sed -i "s/AdminSecurePassword123!/$ADMIN_PASS/" .env
+echo "REDIS_PASSWORD=$REDIS_PASS" >> .env
 ```
+
+> **Note on Cookies:** `docker-compose.prod.yml` defaults to `COOKIE_SECURE=true` for HTTPS production. Only set `COOKIE_SECURE=false` in `.env` during temporary local HTTP (`http://localhost`) Docker testing—never disable `COOKIE_SECURE` in a live HTTPS deployment.
 
 ### 3. Build & Launch Containers
 ```bash
@@ -120,8 +130,10 @@ docker compose -f docker-compose.prod.yml up -d --build
 # Run migrations inside the backend container
 docker compose -f docker-compose.prod.yml exec backend npx prisma migrate deploy
 
-# Seed baseline laboratories, exercises, and admin account
+# Seed baseline laboratories, exercises, and admin account (runs compiled dist/prisma/seed.js)
 docker compose -f docker-compose.prod.yml exec backend npx prisma db seed
+# Or equivalently:
+docker compose -f docker-compose.prod.yml exec backend npm run prisma:seed:prod
 ```
 
 ### 5. Verify Container Health
@@ -246,11 +258,8 @@ Use this curated walkthrough during presentations, evaluations, and demonstratio
 # 1. Verify Prisma migrations are up to date (never use migrate dev in production)
 docker compose -f docker-compose.prod.yml exec backend npx prisma migrate status
 
-# 2. Verify Redis connectivity (without REDIS_PASSWORD)
-docker compose -f docker-compose.prod.yml exec redis redis-cli ping
-
-#    Or with REDIS_PASSWORD configured in .env:
-docker compose -f docker-compose.prod.yml exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" ping'
+# 2. Verify authenticated Redis connectivity (REDIS_PASSWORD is required in docker-compose.prod.yml)
+docker compose -f docker-compose.prod.yml exec redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping'
 
 # 3. Verify Backend & Frontend health endpoints via Nginx port 80
 curl -fsS http://localhost/api/health

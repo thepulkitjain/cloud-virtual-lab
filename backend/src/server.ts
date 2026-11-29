@@ -2,6 +2,7 @@ import { createApp } from './app';
 import envConfig from './config/env.config';
 import { prisma } from './config/database';
 import { redisService } from './services/redis/redis.service';
+import { initializeRedisOnStartup } from './services/redis/redis-startup';
 import { logger } from './utils/logger';
 
 const PORT = envConfig.port;
@@ -15,18 +16,12 @@ const server = app.listen(PORT, async () => {
     storageDriver: envConfig.storageDriver,
   });
 
-  if (envConfig.redisEnabled) {
-    try {
-      await redisService.connect();
-      logger.info('Distributed security active: Redis rate limiting and token revocation ready');
-    } catch (err: any) {
-      logger.warn('Redis offline at startup; in-memory fallback active', {
-        reason: err?.message || 'Connection failed',
-      });
-    }
-  } else {
-    logger.info('Redis disabled via configuration; in-memory fallback active');
-  }
+  await initializeRedisOnStartup({
+    onFatalError: (code) => {
+      server.close(() => process.exit(code));
+      setTimeout(() => process.exit(code), 1000).unref();
+    },
+  });
 });
 
 // Graceful shutdown handling

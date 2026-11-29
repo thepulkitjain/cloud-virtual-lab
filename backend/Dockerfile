@@ -9,7 +9,7 @@ WORKDIR /app
 
 # Install build dependencies
 COPY package*.json ./
-COPY tsconfig.json ./
+COPY tsconfig.json tsconfig.seed.json ./
 RUN npm ci
 
 # Copy Prisma schema and generate client

@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # 1. PostgreSQL Database
   postgres:
@@ -8,7 +6,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
       POSTGRES_DB: ${POSTGRES_DB:-cloud_virtual_lab}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -25,16 +23,13 @@ services:
     image: redis:7-alpine
     container_name: cvl_prod_redis
     restart: always
-    command: >
-      sh -c 'if [ -n "$REDIS_PASSWORD" ]; then
-        redis-server --requirepass "$REDIS_PASSWORD" --appendonly yes;
-      else
-        redis-server --appendonly yes;
-      fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
+    command: ["sh", "-c", "redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes"]
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-} ping || redis-cli ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -52,7 +47,7 @@ services:
       NODE_ENV: production
       PORT: 5000
       CLIENT_URL: ${CLIENT_URL:-http://localhost}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgrespassword}@postgres:5432/${POSTGRES_DB:-cloud_virtual_lab}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}@postgres:5432/${POSTGRES_DB:-cloud_virtual_lab}?schema=public
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
       COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
@@ -69,11 +64,11 @@ services:
       MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-25}
       DEFAULT_USER_QUOTA_MB: ${DEFAULT_USER_QUOTA_MB:-100}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@virtuallab.edu}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-AdminSecurePassword123!}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set in production}
       REDIS_ENABLED: ${REDIS_ENABLED:-true}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
       REDIS_REQUIRED: ${REDIS_REQUIRED:-true}
     volumes:
       # Persistent Encrypted Storage Volume
