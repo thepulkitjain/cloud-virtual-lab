@@ -7,6 +7,9 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+# Install OpenSSL 3 for Prisma engine generation on Alpine
+RUN apk add --no-cache openssl
+
 # Install build dependencies
 COPY package*.json ./
 COPY tsconfig.json tsconfig.seed.json ./
@@ -27,6 +30,9 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=5000
+
+# Install OpenSSL 3 runtime libraries required by Prisma query engine on Alpine
+RUN apk add --no-cache openssl
 
 # Install production dependencies only
 COPY package*.json ./

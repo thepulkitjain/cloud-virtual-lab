@@ -116,6 +116,8 @@ export class AuthController {
     try {
       const result = await AuthService.changePassword(req.user!.id, req.body, req.ip);
 
+      clearAuthCookie(res);
+
       sendResponse({
         res,
         statusCode: 200,

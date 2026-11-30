@@ -111,10 +111,27 @@ export class TokenRevocationService {
 
     // 1. Store in Redis if available
     if (redisService.isAvailable()) {
-      await redisService.set(
-        `user_revoked:${userId}`,
-        nowSeconds.toString(),
-        maxTtlSeconds
+      const client = redisService.getClient();
+      if (client) {
+        try {
+          await client.set(`user_revoked:${userId}`, nowSeconds.toString(), 'EX', maxTtlSeconds);
+        } catch (err) {
+          console.warn(
+            '⚠️ [TokenRevocationService] Failed to persist user revocation in Redis:',
+            err
+          );
+          if (envConfig.redisRequired) {
+            throw err;
+          }
+        }
+      } else if (envConfig.redisRequired) {
+        throw new Error(
+          'Redis client is unavailable while REDIS_REQUIRED=true; cannot revoke user sessions.'
+        );
+      }
+    } else if (envConfig.redisRequired) {
+      throw new Error(
+        'Redis is unavailable while REDIS_REQUIRED=true; cannot revoke user sessions.'
       );
     }
 

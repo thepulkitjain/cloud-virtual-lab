@@ -3,6 +3,7 @@ import { Role, UserStatus } from '@prisma/client';
 import { prisma } from '../config/database';
 import { AppError } from '../types';
 import { signToken } from '../utils/jwt.util';
+import { tokenRevocationService } from './redis/token-revocation.service';
 import {
   RegisterInput,
   LoginInput,
@@ -317,6 +318,10 @@ export class AuthService {
       }),
     ]);
 
-    return { message: 'Password changed successfully.' };
+    await tokenRevocationService.revokeAllUserTokens(userId);
+
+    return {
+      message: 'Password changed successfully. All active sessions have been revoked. Please log in again.',
+    };
   }
 }

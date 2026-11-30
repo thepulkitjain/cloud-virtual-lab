@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../app';
 import { prisma } from '../config/database';
 import { Role } from '@prisma/client';
+import envConfig from '../config/env.config';
+import { tokenRevocationService } from '../services/redis/token-revocation.service';
 
 const app = createApp();
 
@@ -219,7 +221,7 @@ describe('Module 1: Authentication and Authorization Tests', () => {
   describe('4. Password Change & Verification', () => {
     const updatedPassword = 'NewSecretPassword456!#';
 
-    it('should reject password change when current password is wrong', async () => {
+    it('should reject password change when current password is wrong without revoking sessions', async () => {
       const res = await request(app)
         .post('/api/v1/auth/change-password')
         .set('Cookie', studentCookie)
@@ -232,9 +234,49 @@ describe('Module 1: Authentication and Authorization Tests', () => {
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
       expect(res.body.message).toContain('Current password is incorrect');
+
+      const meRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', studentCookie);
+      expect(meRes.status).toBe(200);
     });
 
-    it('should successfully change password with valid current password', async () => {
+    it('should not report success or revoke sessions if password update fails', async () => {
+      const txSpy = vi
+        .spyOn(prisma, '$transaction')
+        .mockRejectedValueOnce(new Error('Simulated database failure'));
+
+      const res = await request(app)
+        .post('/api/v1/auth/change-password')
+        .set('Cookie', studentCookie)
+        .send({
+          currentPassword: testPassword,
+          newPassword: updatedPassword,
+          confirmPassword: updatedPassword,
+        });
+
+      txSpy.mockRestore();
+
+      expect(res.status).toBe(500);
+      expect(res.body.success).toBe(false);
+
+      const meRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', studentCookie);
+      expect(meRes.status).toBe(200);
+    });
+
+    it('should successfully change password, clear cookie, and revoke all existing sessions', async () => {
+      // Create a second active session before password change
+      const secondLoginRes = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: testEmail,
+          password: testPassword,
+        });
+      expect(secondLoginRes.status).toBe(200);
+      const secondCookie = secondLoginRes.headers['set-cookie'][0];
+
       const res = await request(app)
         .post('/api/v1/auth/change-password')
         .set('Cookie', studentCookie)
@@ -247,6 +289,21 @@ describe('Module 1: Authentication and Authorization Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.message).toContain('Password changed successfully');
+
+      const clearedCookies = res.headers['set-cookie'];
+      expect(clearedCookies).toBeDefined();
+      expect(clearedCookies[0]).toMatch(/token=;/);
+
+      // Both the current session and the second active session must be rejected
+      const oldSessionRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', studentCookie);
+      expect(oldSessionRes.status).toBe(401);
+
+      const secondSessionRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', secondCookie);
+      expect(secondSessionRes.status).toBe(401);
     });
 
     it('should allow login with the new password', async () => {
@@ -259,6 +316,24 @@ describe('Module 1: Authentication and Authorization Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
+    });
+
+    it('should enforce REDIS_REQUIRED policy during revokeAllUserTokens when Redis is unavailable', async () => {
+      const originalRequired = envConfig.redisRequired;
+      try {
+        envConfig.redisRequired = true;
+        await expect(
+          tokenRevocationService.revokeAllUserTokens('test-user-redis-required')
+        ).rejects.toThrow(/REDIS_REQUIRED=true/i);
+
+        envConfig.redisRequired = false;
+        await expect(
+          tokenRevocationService.revokeAllUserTokens('test-user-redis-optional')
+        ).resolves.toBe(true);
+      } finally {
+        envConfig.redisRequired = originalRequired;
+        tokenRevocationService.clearLocalCache();
+      }
     });
   });
 
