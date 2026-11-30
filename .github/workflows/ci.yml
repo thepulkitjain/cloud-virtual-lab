@@ -83,6 +83,10 @@ jobs:
         working-directory: ./backend
         run: npx prisma generate
 
+      - name: Compile Backend TypeScript
+        working-directory: ./backend
+        run: npm run build
+
       - name: Apply Database Migrations
         working-directory: ./backend
         run: npx prisma migrate deploy
@@ -91,13 +95,9 @@ jobs:
         working-directory: ./backend
         run: npx prisma db seed
 
-      - name: Run Backend Automated Test Suite (165 Tests)
+      - name: Run backend tests
         working-directory: ./backend
         run: npm test
-
-      - name: Compile Backend TypeScript
-        working-directory: ./backend
-        run: npm run build
 
   # ============================================================================
   # 2. Frontend Testing & Production Bundle Compilation
@@ -121,7 +121,7 @@ jobs:
         working-directory: ./frontend
         run: npm ci
 
-      - name: Run Frontend Automated Test Suite (32 Tests)
+      - name: Run frontend tests
         working-directory: ./frontend
         run: npm test
 

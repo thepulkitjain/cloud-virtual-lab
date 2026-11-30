@@ -256,26 +256,39 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ## 🧪 Testing & Quality Assurance
 
-The project includes **142 automated regression, integration, and security tests** across 7 suites:
+The project includes **229 automated regression, integration, and security tests across 18 suites** (**191 backend tests** across 10 suites and **38 frontend tests** across 8 suites):
 
 ```bash
-cd backend
-npm test
+# Backend tests (10 suites, 191 tests)
+npm --prefix backend test
+
+# Frontend tests (8 suites, 38 tests)
+npm --prefix frontend test
 ```
 
 ### Test Suite Execution Summary
 ```
- ✓ src/tests/security.test.ts          (43 tests) - Authentication, Multi-tenant, Storage Tampering & Isolation
- ✓ src/tests/lab.test.ts               (24 tests) - Linux, Networking, Programming & SQL Execution Engines
- ✓ src/tests/storage.test.ts           (27 tests) - AES-256-GCM Encrypted Uploads, Quota & Integrity Checks
- ✓ src/tests/admin.test.ts             (15 tests) - RBAC Enforcement, User Statuses & Audit Logging
- ✓ src/tests/storage-provider.test.ts  (15 tests) - Pluggable Storage Drivers (Local, S3 Mock, Encryption Checks)
- ✓ src/tests/auth.test.ts              (17 tests) - Bcrypt Hashing, JWT Cookies, Password Lifecycles
- ✓ src/tests/health.test.ts            (1 test)   - Infrastructure Health & Heartbeat
+Backend (10 files, 191 tests):
+ ✓ src/tests/security.test.ts           (43 tests) - Authentication, Multi-tenant, Storage Tampering & Isolation
+ ✓ src/tests/lab.test.ts                (37 tests) - Linux, Networking, Programming & SQL Execution Engines
+ ✓ src/tests/storage.test.ts            (27 tests) - AES-256-GCM Encrypted Uploads, Quota & Integrity Checks
+ ✓ src/tests/auth.test.ts               (24 tests) - Bcrypt Hashing, JWT Cookies, Admin & Password Lifecycles
+ ✓ src/tests/admin.test.ts              (15 tests) - RBAC Enforcement, User Statuses & Audit Logging
+ ✓ src/tests/storage-provider.test.ts   (15 tests) - Pluggable Storage Drivers (Local, S3 Mock, Encryption Checks)
+ ✓ src/tests/production-config.test.ts  (13 tests) - Production Env Validation & Redis Startup Enforcement
+ ✓ src/tests/redis-security.test.ts     (12 tests) - Redis Token Revocation & Distributed Rate Limiting
+ ✓ src/tests/logging.test.ts            (4 tests)  - Structured Logging & Sensitive-Data Redaction
+ ✓ src/tests/health.test.ts             (1 test)   - Infrastructure Health & Heartbeat
 
- Test Files  7 passed (7)
-      Tests  142 passed (142)
-   Duration  22.61s
+Frontend (8 files, 38 tests):
+ ✓ src/tests/CodeEditor.test.tsx        (11 tests) - Vault Save/Open & Filename Validation
+ ✓ src/tests/api.test.ts                (7 tests)  - API Client Base URL & Response Interceptors
+ ✓ src/tests/Terminal.test.tsx          (5 tests)  - Interactive Virtual Terminal Behavior
+ ✓ src/tests/AuthContext.test.tsx       (4 tests)  - Auth Session Lifecycle & Expiry Handling
+ ✓ src/tests/ProtectedRoute.test.tsx    (4 tests)  - Role & Auth Route Guards
+ ✓ src/tests/LoginPage.test.tsx         (3 tests)  - Production Credential Protection & Form Submission
+ ✓ src/tests/syntaxHighlight.test.ts    (3 tests)  - Python & JavaScript Syntax Highlighting
+ ✓ src/tests/FilePreviewModal.test.tsx  (1 test)   - Decrypted File Preview Rendering
 ```
 
 ### Production Build Validation
@@ -327,7 +340,7 @@ Deep technical specifications and architectural guides are available in the [`do
 
 ## 🔮 Future Enhancements & Roadmap
 
-- [ ] **Distributed Rate Limiting:** Replace in-memory rate limiting with Redis-backed distributed token buckets for multi-instance deployments.
+- [x] **Distributed Rate Limiting:** Replace in-memory rate limiting with Redis-backed distributed token buckets for multi-instance deployments *(Implemented via Redis `ResilientRateLimitStore` in Phases 9C & 9G.1)*.
 - [ ] **KMS / HSM Envelope Encryption:** Add support for AWS KMS or HashiCorp Vault for automated master key rotation.
 - [ ] **Collaborative Lab Sessions:** Implement WebSockets for live instructor observation and pair-programming lab sessions.
 - [ ] **WebAssembly (Wasm) Engine:** Optional client-side WebAssembly Linux kernel simulator (e.g. v86 or WebAssembly Python).
