@@ -11,19 +11,37 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('🌱 Starting database seed...');
 
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@virtuallab.edu';
-  const adminPassword = process.env.ADMIN_PASSWORD || 'Admin@Lab2026!';
+  const isProduction = process.env.NODE_ENV === 'production';
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@virtuallab.edu').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || (isProduction ? '' : 'Admin@Lab2026!');
   const adminFirstName = process.env.ADMIN_FIRST_NAME || 'System';
   const adminLastName = process.env.ADMIN_LAST_NAME || 'Administrator';
+  const allowPasswordReset = process.env.ALLOW_ADMIN_PASSWORD_RESET === 'true';
 
-  // 1. Seed or update the initial Admin account
+  if (
+    isProduction &&
+    (!adminPassword ||
+      adminPassword === 'AdminSecurePassword123!' ||
+      adminPassword === 'Admin@Lab2026!')
+  ) {
+    throw new Error(
+      'ADMIN_PASSWORD must be set to a strong non-placeholder value when seeding in production.'
+    );
+  }
+
+  // 1. Seed initial Admin account (do not silently overwrite an existing admin's password unless explicitly requested)
   const salt = await bcrypt.genSalt(12);
   const passwordHash = await bcrypt.hash(adminPassword, salt);
+
+  const existingAdmin = await prisma.user.findUnique({
+    where: { email: adminEmail },
+    select: { id: true },
+  });
 
   const adminUser = await prisma.user.upsert({
     where: { email: adminEmail },
     update: {
-      passwordHash,
+      ...(allowPasswordReset && { passwordHash }),
       role: Role.ADMIN,
       status: UserStatus.ACTIVE,
     },
@@ -45,7 +63,13 @@ async function main() {
     },
   });
 
-  console.log(`✅ Admin account seeded: ${adminUser.email} (Role: ${adminUser.role})`);
+  if (existingAdmin && !allowPasswordReset) {
+    console.log(
+      `✅ Existing admin account verified (password preserved): ${adminUser.email} (Role: ${adminUser.role})`
+    );
+  } else {
+    console.log(`✅ Admin account seeded: ${adminUser.email} (Role: ${adminUser.role})`);
+  }
 
   // 2. Seed or update the demo Student account
   const studentEmail = 'student@virtuallab.edu';

@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../app';
 import { prisma } from '../config/database';
-import { Role } from '@prisma/client';
+import { Role, UserStatus } from '@prisma/client';
 import envConfig from '../config/env.config';
 import { tokenRevocationService } from '../services/redis/token-revocation.service';
+import { resetAdminPassword } from '../utils/admin-reset.util';
 
 const app = createApp();
 
@@ -370,6 +371,129 @@ describe('Module 1: Authentication and Authorization Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.message).toBe('Admin authorized access granted.');
+    });
+  });
+
+  describe('7. Admin Authentication & Password Reset', () => {
+    const dedicatedAdminEmail = `admin_auth_${Date.now()}@virtuallab.edu`;
+    const initialAdminPass = 'InitialAdminPass123!#';
+    const resetAdminPass = 'ResetAdminPass456!#';
+
+    beforeAll(async () => {
+      const bcrypt = await import('bcryptjs');
+      const salt = await bcrypt.genSalt(10);
+      const hash = await bcrypt.hash(initialAdminPass, salt);
+      await prisma.user.create({
+        data: {
+          email: dedicatedAdminEmail,
+          passwordHash: hash,
+          firstName: 'Auth',
+          lastName: 'Admin',
+          role: Role.ADMIN,
+          status: UserStatus.ACTIVE,
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await prisma.user.deleteMany({
+        where: { email: dedicatedAdminEmail },
+      });
+    });
+
+    it('should authenticate valid admin credentials and preserve ADMIN role', async () => {
+      const res = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: dedicatedAdminEmail,
+          password: initialAdminPass,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.user.role).toBe('ADMIN');
+      expect(res.headers['set-cookie']).toBeDefined();
+
+      const meRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', res.headers['set-cookie'][0]);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.data.user.role).toBe('ADMIN');
+    });
+
+    it('should reject incorrect admin password with 401', async () => {
+      const res = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: dedicatedAdminEmail,
+          password: 'WrongAdminPassword!123',
+        });
+
+      expect(res.status).toBe(401);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('should reject nonexistent admin email with 401', async () => {
+      const res = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: `nonexistent_${Date.now()}@virtuallab.edu`,
+          password: initialAdminPass,
+        });
+
+      expect(res.status).toBe(401);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('should block inactive admin login with 403', async () => {
+      await prisma.user.update({
+        where: { email: dedicatedAdminEmail },
+        data: { status: UserStatus.INACTIVE },
+      });
+
+      const res = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: dedicatedAdminEmail,
+          password: initialAdminPass,
+        });
+
+      expect(res.status).toBe(403);
+      expect(res.body.success).toBe(false);
+
+      await prisma.user.update({
+        where: { email: dedicatedAdminEmail },
+        data: { status: UserStatus.ACTIVE },
+      });
+    });
+
+    it('should reset admin password via resetAdminPassword and allow login with new password', async () => {
+      const result = await resetAdminPassword({
+        email: dedicatedAdminEmail,
+        newPassword: resetAdminPass,
+        prismaClient: prisma,
+      });
+
+      expect(result.email).toBe(dedicatedAdminEmail);
+      expect(result.role).toBe(Role.ADMIN);
+      expect(result.status).toBe(UserStatus.ACTIVE);
+
+      const oldRes = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: dedicatedAdminEmail,
+          password: initialAdminPass,
+        });
+      expect(oldRes.status).toBe(401);
+
+      const newRes = await request(app)
+        .post('/api/v1/auth/login')
+        .send({
+          email: dedicatedAdminEmail,
+          password: resetAdminPass,
+        });
+      expect(newRes.status).toBe(200);
+      expect(newRes.body.data.user.role).toBe('ADMIN');
     });
   });
 });
